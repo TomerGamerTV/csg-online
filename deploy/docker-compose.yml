@@ -1,0 +1,42 @@
+# Car Stealing Online community server with Docker Compose. From the repository root:
+#
+#   docker compose -f deploy/docker-compose.yml run --rm cso init .        # once: makes server.json in the volume
+#   docker compose -f deploy/docker-compose.yml up -d
+#   docker compose -f deploy/docker-compose.yml kill -s HUP cso            # reload server.json
+#   docker compose -f deploy/docker-compose.yml logs -f cso
+#
+# Public servers: put CSO_SERVER_SECRET in deploy/cso.env (not in server.json), mode 600.
+services:
+  cso:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: cso-server
+    restart: unless-stopped        # also brings it back after a scheduled restart
+    stop_grace_period: 20s         # time to tell players and save before Docker kills it
+    env_file:
+      - path: cso.env
+        required: false
+    environment:
+      HEADLESS: "1"
+      LOG_FORMAT: json
+      # The admin panel is off in headless mode. To use it, uncomment both lines below and the port mapping, then
+      # run: docker compose -f deploy/docker-compose.yml exec cso node /opt/cso-server/bin/cso-server.mjs admin create-owner <name>
+      # ADMIN_ENABLED: "1"
+      # ADMIN_HOST: 0.0.0.0        # inside the container; the mapping below keeps it on the host's 127.0.0.1
+    ports:
+      - "7777:7777/tcp"
+      - "7777:7777/udp"
+      - "7778:7778/tcp"
+      # - "127.0.0.1:40120:40120/tcp"   # admin panel, reachable only from this machine (SSH tunnel to it)
+    volumes:
+      - cso-data:/srv/cso
+    read_only: true                # only the server folder is writable
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  cso-data:

@@ -1,0 +1,5 @@
+bans.json
+bans.json.tmp
+node_modules/
+data/
+*.tmp

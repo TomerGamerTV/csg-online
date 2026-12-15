@@ -1,0 +1,37 @@
+{
+  "name": "cso-community-server",
+  "version": "0.3.0",
+  "description": "Community server for Car Stealing Online: signed join tickets, LAN hosting, mods, world sync, moderation, and the server browser listing.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TomerGamerTV/csg-online.git"
+  },
+  "homepage": "https://github.com/TomerGamerTV/csg-online#readme",
+  "bugs": {
+    "url": "https://github.com/TomerGamerTV/csg-online/issues"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "spec/",
+    "docs/",
+    "LICENSE",
+    "README.md",
+    "CHANGELOG.md",
+    "SECURITY.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "cso-server": "bin/cso-server.mjs",
+    "cso-community-server": "bin/start.mjs"
+  },
+  "scripts": {
+    "start": "node bin/cso-server.mjs start",
+    "doctor": "node bin/cso-server.mjs doctor",
+    "test": "node --test \"test/*.test.mjs\""
+  }
+}

@@ -1,0 +1,64 @@
+# Car Stealing Online community server under systemd.
+#
+#   sudo useradd --system --home-dir /srv/cso-server --shell /usr/sbin/nologin cso
+#   sudo git clone https://github.com/TomerGamerTV/csg-online /opt/cso-server
+#   sudo install -d -o cso -g cso -m 750 /srv/cso-server
+#   sudo -u cso node /opt/cso-server/bin/cso-server.mjs init /srv/cso-server
+#   sudo install -m 600 /dev/null /etc/cso-server.env     # CSO_SERVER_SECRET=... (public servers)
+#   sudo cp /opt/cso-server/deploy/cso-server.service /etc/systemd/system/ && sudo systemctl daemon-reload
+#   sudo systemctl enable --now cso-server
+#
+#   systemctl reload cso-server        SIGHUP: re-read server.json
+#   journalctl -u cso-server -f        the log
+[Unit]
+Description=Car Stealing Online community server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=cso
+Group=cso
+WorkingDirectory=/srv/cso-server
+EnvironmentFile=-/etc/cso-server.env
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node /opt/cso-server/bin/cso-server.mjs start --headless
+ExecReload=/bin/kill -HUP $MAINPID
+StandardInput=null
+
+# SIGTERM: players are told, data is saved, exit 0. A scheduled restart exits 75 so it comes back.
+KillSignal=SIGTERM
+TimeoutStopSec=20
+Restart=on-failure
+RestartForceExitStatus=75
+RestartSec=5
+
+# Hardening: the server only needs to read its code and write its own folder.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/cso-server
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0027
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

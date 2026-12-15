@@ -1,0 +1,85 @@
+{
+  "version": 2,
+  "udpStatusPing": {
+    "requestMagicHex": "43534f51",
+    "responseMagicHex": "43534f52",
+    "packetBytes": 64,
+    "sampleNonceHex": "0102030405060708",
+    "sampleRequestHex": "43534f51010102030405060708000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "signalBars": [
+    { "pingMs": 0, "bars": 5 },
+    { "pingMs": 50, "bars": 5 },
+    { "pingMs": 51, "bars": 4 },
+    { "pingMs": 100, "bars": 4 },
+    { "pingMs": 101, "bars": 3 },
+    { "pingMs": 160, "bars": 3 },
+    { "pingMs": 161, "bars": 2 },
+    { "pingMs": 250, "bars": 2 },
+    { "pingMs": 251, "bars": 1 },
+    { "pingMs": 999, "bars": 1 },
+    { "pingMs": -1, "bars": 0 },
+    { "pingMs": null, "bars": 0 }
+  ],
+  "lanDiscovery": {
+    "multicastGroup": "239.255.77.77",
+    "udpPort": 7778,
+    "dnssdServiceType": "_cso-lan._tcp",
+    "beaconPrefix": "CSOLAN1\n",
+    "probePayload": "CSOLAN1?",
+    "ttlSeconds": 5,
+    "intervalMs": 1500,
+    "sampleBeacon": {
+      "v": 1,
+      "sid": "a1b2c3d4e5f60708",
+      "name": "Bay City LAN",
+      "motd": "&aLocal Freeroam",
+      "port": 7777,
+      "httpPort": 7778,
+      "players": 1,
+      "max": 16,
+      "proto": 2,
+      "build": 56,
+      "mode": "freeroam",
+      "flavor": "cso",
+      "pw": false,
+      "mods": 0,
+      "auth": "online",
+      "plat": "windows"
+    }
+  },
+  "motdCases": [
+    {
+      "input": "&aHello &lWorld&r ^1Red",
+      "plain": "Hello World Red",
+      "segments": [
+        { "text": "Hello ", "color": "#4ade80", "bold": false, "italic": false, "underline": false, "strike": false },
+        { "text": "World", "color": "#4ade80", "bold": true, "italic": false, "underline": false, "strike": false },
+        { "text": " ", "color": null, "bold": false, "italic": false, "underline": false, "strike": false },
+        { "text": "Red", "color": "#b91c1c", "bold": false, "italic": false, "underline": false, "strike": false }
+      ]
+    },
+    {
+      "input": "§6Gold §oItalic§r Plain",
+      "plain": "Gold Italic Plain",
+      "segments": [
+        { "text": "Gold ", "color": "#d97706", "bold": false, "italic": false, "underline": false, "strike": false },
+        { "text": "Italic", "color": "#d97706", "bold": false, "italic": true, "underline": false, "strike": false },
+        { "text": " Plain", "color": null, "bold": false, "italic": false, "underline": false, "strike": false }
+      ]
+    }
+  ],
+  "ticketDomains": {
+    "publicJoin": "cso-join:v1.",
+    "lanJoin": "cso-lan:v1.",
+    "offlineIdentityCert": "cso-id:v1.",
+    "lanCertProof": "cso-lan-proof:v1."
+  },
+  "allowedModExtensions": [
+    ".meta", ".xml", ".json", ".ytd", ".ydr", ".yft", ".ybn", ".ymap", ".ytyp", ".ymt",
+    ".ycd", ".awc", ".oac", ".dat", ".gxt2", ".rpf", ".js", ".css", ".html", ".png", ".webp", ".jpg", ".ogg", ".wav"
+  ],
+  "forbiddenModExtensions": [
+    ".exe", ".dll", ".so", ".dylib", ".asi", ".bat", ".cmd", ".sh", ".ps1", ".vbs", ".jar", ".apk", ".ipa", ".wasm"
+  ]
+}
