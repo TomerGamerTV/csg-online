@@ -127,23 +127,39 @@ export function createServer(opts = {}) {
   const hasRole = (c, need) => !need || (ROLES[roleOf(c)] || 0) >= ROLES[need];
 
   // ---- sending ----
-  const send = (conn, obj) => { if (!conn.destroyed && conn.writable) conn.write(`${JSON.stringify(obj)}\n`); };
+  const lineOf = (obj) => `${JSON.stringify(obj)}\n`;
+  const sendLine = (conn, line) => { if (!conn.destroyed && conn.writable) conn.write(line); };
+  const send = (conn, obj) => { if (!conn.destroyed && conn.writable) conn.write(lineOf(obj)); };
   const publicOf = (p, proto = 1) => (proto >= 2
     ? { id: p.claims.sub, name: p.claims.name, staff: p.claims.staff || null, supporter: p.claims.supporter || null, guest: !!p.claims.guest, status: p.status || '' }
     : { id: p.claims.sub, name: p.claims.name, staff: p.claims.staff || null, status: p.status || '' });
   const list = (proto = 1) => [...players.values()].map((p) => publicOf(p, proto));
-  // make(proto) -> message, so each client gets the shapes it understands.
-  const broadcast = (make, except) => { for (const p of players.values()) if (p.conn !== except) send(p.conn, typeof make === 'function' ? make(p.proto) : make); };
+  // make(proto) -> message, so each client gets the shapes it understands. Encoded once per protocol, not per player.
+  const broadcast = (make, except) => {
+    const lines = new Map();
+    for (const p of players.values()) {
+      if (p.conn === except) continue;
+      if (!lines.has(p.proto)) lines.set(p.proto, lineOf(typeof make === 'function' ? make(p.proto) : make));
+      sendLine(p.conn, lines.get(p.proto));
+    }
+  };
   const v2 = () => [...players.values()].filter((p) => p.proto >= 2);
   const sendTo = (sub, obj) => { const p = players.get(sub); if (p) send(p.conn, obj); };
 
   // ---- the world: entities seen per player, state bag replication ----
   const viewerOf = (sub) => { const p = players.get(sub); return p && p.proto >= 2 ? { pos: p.pos, bucket: buckets.get(sub) } : null; };
+  let lastMsg = null, lastLine = '';   // the sync hands the same object to every player who gets a change
   const entitySync = createEntitySync(world, {
     viewerOf, players: () => v2().map((p) => p.claims.sub),
     send(sub, msg) {
-      if (msg.t === 'ent+' && stateBags.has(`entity:${msg.ent.id}`)) msg = { ...msg, ent: { ...msg.ent, state: stateBags.snapshot(`entity:${msg.ent.id}`) } };
-      sendTo(sub, msg);
+      const p = players.get(sub);
+      if (!p) return;
+      if (msg !== lastMsg) {
+        lastMsg = msg;
+        const state = msg.t === 'ent+' && stateBags.has(`entity:${msg.ent.id}`);
+        lastLine = lineOf(state ? { ...msg, ent: { ...msg.ent, state: stateBags.snapshot(`entity:${msg.ent.id}`) } } : msg);
+      }
+      sendLine(p.conn, lastLine);
     },
   });
   world.on('colshape:enter', (e) => events.emit('colshapeEnter', e.shape, apiOf(e.player), e));
@@ -151,12 +167,12 @@ export function createServer(opts = {}) {
   world.on('remove', (e) => stateBags.remove(`entity:${e.id}`));
   stateBags.on('change', (c) => {
     if (!c.replicated) return;
-    const msg = { t: 'bag', target: c.bag, key: c.key, val: c.value === undefined ? null : c.value };
+    const line = lineOf({ t: 'bag', target: c.bag, key: c.key, val: c.value === undefined ? null : c.value });
     const ent = c.bag.startsWith('entity:') ? Number(c.bag.slice(7)) : null;
     for (const p of v2()) {
       if (p.claims.sub === c.from) continue;   // the writer already has it
-      if (ent != null && !entitySync.seenBy(p.claims.sub).includes(ent)) continue;
-      send(p.conn, msg);
+      if (ent != null && !entitySync.sees(p.claims.sub, ent)) continue;
+      sendLine(p.conn, line);
     }
   });
   buckets.on('bucket', ({ id, to }) => {
@@ -277,11 +293,11 @@ export function createServer(opts = {}) {
   // target: a player id, -1 for everyone, an array of ids, or {bucket}. Only v2 clients get events.
   function emitNet(target, evName, ...args) {
     if (!EV_NAME.test(String(evName))) throw new Error(`bad event name ${evName}`);
-    const msg = { t: 'ev', name: evName, args };
-    if (JSON.stringify(msg).length > evMaxBytes) throw new Error(`event ${evName} over ${evMaxBytes} bytes`);
+    const json = JSON.stringify({ t: 'ev', name: evName, args }), line = `${json}\n`;
+    if (json.length > evMaxBytes) throw new Error(`event ${evName} over ${evMaxBytes} bytes`);
     const ids = target === -1 ? [...players.keys()] : Array.isArray(target) ? target : typeof target === 'object' && target ? buckets.in(target.bucket ?? 0, players.keys()) : [target];
     let n = 0;
-    for (const id of ids) { const p = players.get(id); if (p && p.proto >= 2) { send(p.conn, msg); n++; } }
+    for (const id of ids) { const p = players.get(id); if (p && p.proto >= 2) { sendLine(p.conn, line); n++; } }
     return n;
   }
   const commands = new Map();   // name -> {fn, role, help}

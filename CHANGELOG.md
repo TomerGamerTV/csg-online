@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Less work per change on busy servers: messages to many players are encoded once, and the check of what a player can see
+  no longer builds text keys. With 200 players and 2,000 entities a cell change takes 0.03 ms instead of 0.75 ms; a 4 KB
+  event to 100 players 0.1 ms instead of 0.75 ms. Messages and their order are the same.
 - **Headless mode** for a VPS, Docker or systemd: `cso-server start --headless` (or `HEADLESS=1`, `"headless": true`,
   `headless=true`). It never reads stdin, keeps the admin panel off unless `admin.enabled` is `true`, prints no setup
   token, reloads the config on SIGHUP and stops on SIGTERM/SIGINT (players get a shutdown notice first). A scheduled

@@ -12,6 +12,10 @@ export const nearCells = (a, b) => {
   return Math.abs(ax - bx) <= 1 && Math.abs(ay - by) <= 1;
 };
 
+// nearCells(cellOf(a), cellOf(b)) for two points, without making the keys (checked per entity and player).
+export const nearPoints = (ax, ay, bx, by, size = CELL) => Math.abs(Math.floor(ax / size) - Math.floor(bx / size)) <= 1
+  && Math.abs(Math.floor(ay / size) - Math.floor(by / size)) <= 1;
+
 export class InterestGrid {
   constructor(size = CELL) { this.size = size; this.cells = new Map(); this.where = new Map(); }
   // Returns {from, to} cell keys (from null the first time); moving within a cell changes nothing.

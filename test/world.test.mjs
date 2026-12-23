@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { World, createEntitySync } from '../src/world/entities.mjs';
 import { StateBags } from '../src/world/statebags.mjs';
 import { Buckets } from '../src/world/buckets.mjs';
-import { InterestGrid, cellOf, neighbours } from '../src/world/interest.mjs';
+import { InterestGrid, cellOf, nearCells, nearPoints, neighbours } from '../src/world/interest.mjs';
 
 test('interest grid: 500 m cells, 3x3 neighbourhood', () => {
   assert.equal(cellOf(0, 0), '0,0'); assert.equal(cellOf(-1, 499), '-1,0'); assert.equal(cellOf(1000, -501), '2,-2');
@@ -98,4 +98,14 @@ test('entities: create/update/remove, colshape enter/exit, sync by bucket and di
   assert.deepEqual(events, [['in', zone.id, 1], ['in', tall.id, 2], ['out', tall.id, 2], ['out', zone.id, 1], ['in', zone.id, 1], ['out', zone.id, 1]]);
   assert.deepEqual(World.wire(blip), { id: blip.id, kind: 'blip', model: '', x: 9000, y: 9000, z: 0, h: 0, bucket: 0, data: {} });
   sync.stop();
+});
+
+test('nearPoints is nearCells of the two cells; sees() matches seenBy()', () => {
+  const at = [-1500, -1000.5, -1000, -500, -0.001, -0, 0, 499.999, 500, 999, 1000, 1500, 1e12, 1e300];
+  for (const ax of at) for (const bx of at) for (const [ay, by] of [[0, 0], [0, 999], [0, 1000], [-1, -501], [-1, -1001]])
+    assert.equal(nearPoints(ax, ay, bx, by), nearCells(cellOf(ax, ay), cellOf(bx, by)), `${ax},${ay} ${bx},${by}`);
+  const w = new World(), sync = createEntitySync(w, { viewerOf: () => ({ pos: { x: 0, y: 0 }, bucket: 0 }), send() {}, players: () => [1] });
+  const near = w.create({ kind: 'object', x: 10 }), far = w.create({ kind: 'object', x: 5000 });
+  assert.deepEqual([sync.sees(1, near.id), sync.sees(1, far.id), sync.sees(2, near.id)], [true, false, false]);
+  assert.deepEqual(sync.seenBy(1), [near.id]);
 });

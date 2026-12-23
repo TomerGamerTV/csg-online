@@ -5,7 +5,7 @@
 // (sphere, cylinder from its base z, or box centred on its point) checked against every `pos` update, and emit 'colshape:enter' / 'colshape:exit' {shape, player}.
 // Sync messages: {"t":"ent+","ent":{...}}, {"t":"ent~","id","patch"}, {"t":"ent-","id"}.
 import { EventEmitter } from 'node:events';
-import { cellOf, nearCells } from './interest.mjs';
+import { cellOf, nearPoints } from './interest.mjs';
 import { validBucket } from './buckets.mjs';
 
 export const KINDS = Object.freeze(['vehicle', 'object', 'blip', 'marker', 'ped', 'colshape']);
@@ -77,7 +77,7 @@ export class World extends EventEmitter {
   static canSee(viewer, e) {
     if (e.kind === 'colshape' || e.bucket !== (viewer.bucket ?? 0)) return false;
     if (e.global) return true;
-    return !!viewer.pos && nearCells(cellOf(viewer.pos.x, viewer.pos.y), cellOf(e.x, e.y));
+    return !!viewer.pos && nearPoints(viewer.pos.x, viewer.pos.y, e.x, e.y);
   }
   visibleFor(viewer) { const out = []; for (const e of this.entities.values()) if (World.canSee(viewer, e)) out.push(e.id); return out; }
 
@@ -112,14 +112,19 @@ export function createEntitySync(world, { viewerOf, send, players }) {
     for (const id of s) if (!want.has(id)) { s.delete(id); send(p, { t: 'ent-', id }); }
     for (const id of want) if (!s.has(id)) { s.add(id); send(p, { t: 'ent+', ent: World.wire(world.get(id)) }); }
   }
-  const onCreate = (e) => { for (const p of players()) { const v = viewerOf(p); if (v && World.canSee(v, e)) { set(p).add(e.id); send(p, { t: 'ent+', ent: World.wire(e) }); } } };
+  // Everyone who gets the same change gets the same message object, so the sender can encode it once.
+  const onCreate = (e) => {
+    const plus = { t: 'ent+', ent: World.wire(e) };
+    for (const p of players()) { const v = viewerOf(p); if (v && World.canSee(v, e)) { set(p).add(e.id); send(p, plus); } }
+  };
   const onUpdate = ({ ent, patch }) => {
+    const changed = Object.keys(patch).length > 0, patched = { t: 'ent~', id: ent.id, patch }, plus = { t: 'ent+', ent: World.wire(ent) };
     for (const p of players()) {
       const v = viewerOf(p); if (!v) continue;
       const s = set(p), had = s.has(ent.id), can = World.canSee(v, ent);
-      if (had && can) { if (Object.keys(patch).length) send(p, { t: 'ent~', id: ent.id, patch }); }
+      if (had && can) { if (changed) send(p, patched); }
       else if (had) { s.delete(ent.id); send(p, { t: 'ent-', id: ent.id }); }
-      else if (can) { s.add(ent.id); send(p, { t: 'ent+', ent: World.wire(ent) }); }
+      else if (can) { s.add(ent.id); send(p, plus); }
     }
   };
   const onRemove = (e) => { for (const [p, s] of seen) if (s.delete(e.id)) send(p, { t: 'ent-', id: e.id }); };
@@ -128,6 +133,7 @@ export function createEntitySync(world, { viewerOf, send, players }) {
     refresh,
     drop: (p) => seen.delete(p),
     seenBy: (p) => [...(seen.get(p) || [])],
+    sees: (p, id) => !!seen.get(p)?.has(id),
     stop() { world.off('create', onCreate); world.off('update', onUpdate); world.off('remove', onRemove); },
   };
 }
