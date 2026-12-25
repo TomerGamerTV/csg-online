@@ -1,10 +1,9 @@
 // FiveM-format resources written in Lua: a multi-file resource (shared config, two server files) with net events,
 // `source`, threads with Wait, commands, state bags, json, vectors, exports between Lua and JavaScript resources
-// (both ways) and between two Lua resources, and the hang watchdog stopping runaway Lua loops at top level, in a
-// handler, and inside a thread after a Wait.
+// (both ways) and between two Lua resources. The hang watchdog is in cfx-lua-watchdog.test.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lanHost, joinGuest, wait, untilEv } from './helpers.mjs';
+import { lanHost, joinGuest, wait, untilEv, until } from './helpers.mjs';
 
 const FILES = {
   // A JavaScript resource the Lua one depends on.
@@ -116,11 +115,6 @@ const FILES = {
         GlobalState.awaited = Citizen.Await(p)
       end)
     end)
-    exports('spin', function() while true do end end)
-    exports('spinLater', function()
-      Citizen.CreateThread(function() Wait(10) local n = 0 while true do n = n + 1 end end)
-      return 'started'
-    end)
 
     AddEventHandler('onResourceStart', function(name)
       if name == GetCurrentResourceName() then GlobalState.garageStarted = true end
@@ -128,14 +122,12 @@ const FILES = {
     print('garage loaded', #Config.Spots)
   `,
   'resources/garage/client.lua': '-- client side',
-  'resources/stuck/fxmanifest.lua': "fx_version 'cerulean'\nserver_script 'server.lua'",
-  'resources/stuck/server.lua': 'local n = 0\nwhile true do n = n + 1 end',
   'resources/syntax/fxmanifest.lua': "fx_version 'cerulean'\nserver_script 'server.lua'",
   'resources/syntax/server.lua': 'local x = = 1',
 };
 
 test('FiveM Lua: a multi-file resource with events, threads, commands, state, json, vectors and exports', async () => {
-  const host = await lanHost(FILES, { flavor: 'cso+cfx-api', convars: { garage_mode: 'valet' }, resources: { hangTimeoutMs: 300, startTimeoutMs: 600 } });
+  const host = await lanHost(FILES, { flavor: 'cso+cfx-api', convars: { garage_mode: 'valet' } });
   const ex = host.resources.exports;
   const a = await joinGuest(host.addr.port, 'Ann');
   try {
@@ -145,11 +137,9 @@ test('FiveM Lua: a multi-file resource with events, threads, commands, state, js
     assert.equal(state('garage'), 'started', host.lines.join('\n'));
     assert.ok(host.lines.some((l) => /\[garage\] garage loaded\t2/.test(l)), 'print goes to the log');
     assert.equal(host.server.globalState.get('garageStarted'), true, 'onResourceStart');
-    // Bad Lua: a syntax error fails the start with file and line; a top-level loop is cut off.
+    // Bad Lua: a syntax error fails the start with file and line.
     assert.equal(state('syntax'), 'error');
     assert.match(host.resources.list().find((r) => r.name === 'syntax').error, /syntax\/server\.lua:1: unexpected symbol near '='/);
-    assert.equal(state('stuck'), 'error');
-    assert.match(host.resources.list().find((r) => r.name === 'stuck').error, /longer than 600 ms while starting/);
 
     // Net events with source, JS exports called from Lua (colon and bracket forms), state bags, json.
     a.c.send({ t: 'ev', name: 'garage:store', args: ['ABC123', { color: 'red' }] });
@@ -167,18 +157,16 @@ test('FiveM Lua: a multi-file resource with events, threads, commands, state, js
 
     // Errors in handlers are logged with file and line; the resource keeps running.
     a.c.send({ t: 'ev', name: 'garage:boom', args: [] });
-    await wait(50);
-    assert.ok(host.lines.some((l) => /SCRIPT ERROR: garage\/server\/main\.lua:\d+: attempt to index a nil value \(local 'missing'\)/.test(l)), host.lines.join('\n'));
+    await until(() => host.lines.some((l) => /SCRIPT ERROR: garage\/server\/main\.lua:\d+: attempt to index a nil value \(local 'missing'\)/.test(l)));
     assert.equal(state('garage'), 'started');
 
     // A thread with Wait ticks.
     const t0 = host.server.globalState.get('garageTicks') || 0;
-    await wait(150);
-    assert.ok(host.server.globalState.get('garageTicks') >= t0 + 3, 'the thread keeps running');
+    await until(() => host.server.globalState.get('garageTicks') >= t0 + 3);
 
     // RegisterCommand: chat (with source) and console (source 0).
     a.c.send({ t: 'chat', text: '/garages a b' });
-    await wait(60);
+    await until(() => host.server.globalState.get('garageCmd'));
     assert.deepEqual(host.server.globalState.get('garageCmd'), { src: a.id, args: ['a', 'b'], count: 2, raw: 'garages a b' });
     host.resources.runConsoleCommand('garages');
     assert.equal(host.server.globalState.get('garageCmd').src, 0);
@@ -202,22 +190,8 @@ test('FiveM Lua: a multi-file resource with events, threads, commands, state, js
     assert.equal(misc.ids, 2);
     assert.equal(misc.gs, true);
     ex.garage.awaitTest();
-    await wait(80);
+    await until(() => host.server.globalState.get('awaited') !== undefined);
     assert.equal(host.server.globalState.get('awaited'), 42, 'Citizen.Await on a promise');
-
-    // The watchdog: a runaway export is cut off, the resource stopped and started again.
-    const before = host.lines.length;
-    assert.throws(() => ex.garage.spin(), /ran longer than 300 ms/);
-    assert.equal(state('garage'), 'error');
-    await wait(1300);
-    assert.equal(state('garage'), 'started', 'started again');
-    assert.equal(ex.garage.count(), 0, 'a fresh Lua state');
-    // A loop inside a thread, after a Wait (so not inside any JS call the vm timeout could see).
-    assert.equal(ex.garage.spinLater(), 'started');
-    await wait(700);
-    assert.ok(host.lines.slice(before).filter((l) => /garage: a call ran longer than 300 ms/.test(l)).length >= 2, host.lines.slice(before).join('\n'));
-    await wait(1000);
-    assert.equal(state('garage'), 'started', 'started again after the thread hang too');
 
     // Stopping the resource stops its threads.
     host.resources.stop('garage');

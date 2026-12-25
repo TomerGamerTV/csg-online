@@ -38,7 +38,7 @@ export async function startHost(cfg, { log: outLog = () => {}, fetch = globalThi
 
   const identity = cfg.lanMode ? loadOrCreateHostIdentity(cfg.dataDir) : null;
   const content = createContentStore({ modsDir: cfg.modsDir, serverId: cfg.lanMode ? identity.serverId : cfg.serverId });
-  const server = createServer({ ...serverOptions(cfg), identity, content, version: VERSION, fetch, log });
+  const server = createServer({ ...serverOptions(cfg), identity, content, version: VERSION, fetch, log, holdPlayers: true });   // until server.ready() below
   // The audit log, as events (webhooks listen to it).
   const auditEvents = new EventEmitter();
   const record = server.audit.record;
@@ -78,8 +78,8 @@ export async function startHost(cfg, { log: outLog = () => {}, fetch = globalThi
     }
     server.lan.beacon = host.beacon; server.lan.mdns = host.mdns;
   } else if (cfg.serverId && cfg.secret) {
-    const sync = async () => { host.images = await syncServerImages({ dir: cfg.dir, dataDir: cfg.dataDir, serverId: cfg.serverId, secret: cfg.secret, accountUrl: cfg.accountUrl, fetch, log }); };
-    await sync();
+    const sync = async () => { try { host.images = await syncServerImages({ dir: cfg.dir, dataDir: cfg.dataDir, serverId: cfg.serverId, secret: cfg.secret, accountUrl: cfg.accountUrl, fetch, log }); } catch (e) { log(`server images: ${e.message}`); } };
+    sync();   // not waited for: a slow account server must not hold up the resources
     if (imagesEveryMs) { const t = setInterval(sync, imagesEveryMs); t.unref?.(); host.timers.push(t); }
   }
 
@@ -98,6 +98,7 @@ export async function startHost(cfg, { log: outLog = () => {}, fetch = globalThi
   host.webhooks = createWebhookNotifier({ url: cfg.webhooks?.url || '', events: cfg.webhooks?.events, chat: !!cfg.webhooks?.chat, fetch, log, serverName: () => server.statusInfo().name });
   const detachWebhooks = host.webhooks.attach(server, auditEvents);
   host.webhooks.event('start');
+  server.ready();
   host.shutdown = async (reason = 'shutdown') => { log(`shutting down (${reason})`); if (onShutdown) return onShutdown(reason); return host.close(); };
   host.scheduler = createScheduler({ say: (t) => server.say(t), onRestart: () => host.shutdown('scheduled restart'), announcements: cfg.announcements || [], restart: cfg.restartSchedule, log });
   host.scheduler.start();

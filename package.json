@@ -32,6 +32,6 @@
   "scripts": {
     "start": "node bin/cso-server.mjs start",
     "doctor": "node bin/cso-server.mjs doctor",
-    "test": "node --test \"test/*.test.mjs\""
+    "test": "node --test --test-timeout=60000 \"test/*.test.mjs\""
   }
 }

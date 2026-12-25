@@ -52,10 +52,14 @@ export function createKeyStore({ accountUrl = DEFAULT_ACCOUNT_URL, fetch = globa
       if (nowMs() - Number(c.fetchedAt) < KEYS_CACHE_MS) { keys = ingest(c.keys); keysAt = 0; /* usable, but refresh when online */ }
     } catch (e) { log(`keys cache ${cacheFile}: ${e.message}`); }
   }
-  async function refresh() {
+  // One download at a time: players who join while the keys are on their way wait for that same answer. It is given up
+  // when the next one would be due, so a connection that hangs can't hold everyone longer than that.
+  let fetching = null;
+  const refresh = () => (fetching ||= load().finally(() => { fetching = null; }));
+  async function load() {
     tried = nowMs();
     try {
-      const r = await fetch(`${base}/cso/keys`);
+      const r = await fetch(`${base}/cso/keys`, { signal: AbortSignal.timeout(retryMs) });
       const j = await r.json();
       const next = ingest(j.keys);
       if (next.size) {
@@ -69,6 +73,7 @@ export function createKeyStore({ accountUrl = DEFAULT_ACCOUNT_URL, fetch = globa
     async keyFor(kid) {
       const stale = nowMs() - keysAt > freshMs;
       if ((stale || !keys.has(kid)) && nowMs() - tried > retryMs) await refresh();
+      else if (fetching && !keys.has(kid)) await fetching;
       return keys.get(kid) || null;
     },
     refresh,

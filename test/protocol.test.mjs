@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import { createServer } from '../src/core/server.mjs';
 import { pingStatus } from '../src/core/status.mjs';
 import { passwordProof, lanProofBytes } from '../src/core/ticket.mjs';
-import { SERVER, KID, nowS, signToken, joinTicket, fakeFetch, client, tmpDir, wait } from './helpers.mjs';
+import { SERVER, KID, nowS, signToken, joinTicket, fakeFetch, client, tmpDir, wait, until } from './helpers.mjs';
 
 const pub = (o = {}) => createServer({ serverId: SERVER, secret: 'p'.repeat(43), fetch: fakeFetch(), heartbeatMs: 0, perIp: 50, ...o });
 async function join(port, claims = {}, { proto = 2, extra = {}, ticket } = {}) {
@@ -198,9 +198,8 @@ test('v2 world: net events, state bags, entities, colshapes, buckets, plugin com
     // Colshapes: enter and exit from pos updates; never sent to players.
     const zone = srv.world.create({ kind: 'colshape', x: 0, y: 0, z: 0, radius: 20 });
     a.c.send({ t: 'pos', x: 5, y: 5, z: 0 });
-    await wait(50);
     a.c.send({ t: 'pos', x: 50, y: 50, z: 0 });
-    await wait(50);
+    await until(() => shapes.length >= 2);
     assert.deepEqual(shapes, [['in', zone.id, 1], ['out', zone.id, 1]]);
     assert.ok(!(await a.c.drain()).some((m) => m.t === 'ent+' && m.ent.kind === 'colshape'));
 

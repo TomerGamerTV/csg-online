@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
-import { lanHost, joinGuest, wait, untilEv } from './helpers.mjs';
+import { lanHost, joinGuest, wait, untilEv, until } from './helpers.mjs';
 import { buildCfxReply, MAX_REPLY } from '../src/compat/cfx/endpoints.mjs';
 
 const SERVER_JS = `
@@ -107,7 +107,7 @@ test('UDP getinfo / getstatus: answers, challenge echo, size cap, rate limit', a
     await new Promise((r) => sock.bind(0, '127.0.0.1', r));
     const send = (t) => sock.send(Buffer.concat([Buffer.from([0xff, 0xff, 0xff, 0xff]), Buffer.from(t)]), port, '127.0.0.1');
     send('getinfo abc');
-    await wait(100);
+    await until(() => replies.length);
     assert.equal(replies.length, 1);
     assert.match(replies[0], /infoResponse\n.*\\challenge\\abc.*\\hostname\\Test/);
     for (let i = 0; i < 30; i++) send('getinfo x');
@@ -142,7 +142,7 @@ test('FiveM JS API: net events with source, client events, commands, identifiers
     assert.equal(host.server.globalState.get('sawCanceled'), false);
     // RegisterCommand: chat command with (source, args, raw); restricted ones need a role.
     a.c.send({ t: 'chat', text: '/heal 50 now' });
-    await wait(60);
+    await until(() => host.server.globalState.get('healed'));
     assert.deepEqual(host.server.globalState.get('healed'), { src: a.id, args: ['50', 'now'], raw: 'heal 50 now' });
     a.c.send({ t: 'chat', text: '/secret' });
     assert.match((await a.c.until('notice')).text, /Only this server's admins/);
@@ -168,12 +168,12 @@ test('FiveM JS API: net events with source, client events, commands, identifiers
     assert.equal(host.server.buckets.get(b.id), 7);
     // Player ped coordinates come from pos updates.
     a.c.send({ t: 'pos', x: 10, y: 20, z: 30 });
-    await wait(50);
+    await until(() => ex.ped(a.id)?.[0] === 10);
     assert.deepEqual(ex.ped(a.id), [10, 20, 30]);
     assert.equal(ex.resName(), 'shop:started:missing');
     // playerDropped with source.
     b.c.end();
-    await wait(100);
+    await until(() => host.server.globalState.get('dropped'));
     assert.equal(host.server.globalState.get('dropped').src, b.id);
   } finally { a.c.end(); b.c.end(); await host.close(); }
 });

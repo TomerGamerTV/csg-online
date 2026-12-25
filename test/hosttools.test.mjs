@@ -5,7 +5,7 @@ import net from 'node:net';
 import { encodePacket, decodePackets, createRconServer, rconClient, TYPE } from '../src/admin/rcon.mjs';
 import { validateWebhookUrl, createWebhookNotifier, escapeDiscord, maskWebhook } from '../src/admin/webhooks.mjs';
 import { createScheduler, validateSchedule } from '../src/admin/schedule.mjs';
-import { lanHost, joinGuest, wait } from './helpers.mjs';
+import { lanHost, joinGuest, wait, until } from './helpers.mjs';
 
 const HOOK = `https://discord.com/api/webhooks/123456789012345678/${'T'.repeat(68)}`;
 
@@ -70,45 +70,46 @@ test('webhooks: only discord.com webhook URLs', () => {
   assert.equal(escapeDiscord('@everyone **hi**'), '@​everyone \\*\\*hi\\*\\*');
 });
 
-test('webhooks: no mentions, events from the server and audit log, rate limit, 429', async () => {
+test('webhooks: no mentions, events from the server and audit log', async () => {
   const sent = [];
-  let answer429 = 0;
   const fetch = async (url, opts) => {
-    if (answer429-- > 0) return { status: 429, ok: false, json: async () => ({ retry_after: 0.05 }) };
     sent.push({ url, body: JSON.parse(opts.body) });
     return { status: 204, ok: true };
   };
   const host = await lanHost({}, { webhooks: { url: HOOK } }, { fetch });
   try {
-    await wait(50);
+    await until(() => sent.length);
     assert.equal(sent[0].url, `${HOOK}?wait=false`);
     assert.match(sent[0].body.content, /Server Test is up/);
     for (const s of sent) assert.deepEqual(s.body.allowed_mentions, { parse: [] });
     const g = await joinGuest(host.addr.port, '@everyone');
-    await wait(50);
-    const join = sent.find((s) => /joined/.test(s.body.content));
-    assert.ok(join, 'join notice');
+    const join = await until(() => sent.find((s) => /joined/.test(s.body.content)));
     assert.ok(!join.body.content.includes('@everyone'), 'mentions are broken up');
     assert.deepEqual(join.body.allowed_mentions, { parse: [] });
     host.server.ban(555, { reason: 'aimbot', by: 'console' });
-    await wait(50);
-    assert.ok(sent.some((s) => /555 was banned by console: aimbot/.test(s.body.content)), sent.map((s) => s.body.content).join('\n'));
+    await until(() => sent.some((s) => /555 was banned by console: aimbot/.test(s.body.content)));
     g.c.end();
   } finally { await host.close(); }
+});
 
-  // Rate limit and 429 handling on the notifier itself (a burst of 2, then one every 150 ms).
+test('webhooks: a burst of 2, then one every 150 ms; a 429 is waited out; the queue is capped', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const pass = async (ms) => { for (let i = 0; i < ms; i += 5) { t.mock.timers.tick(5); await new Promise(setImmediate); } };
   const got = [];
-  const n = createWebhookNotifier({ url: HOOK, fetch: async (u, o) => { if (answer429-- > 0) return { status: 429, ok: false, json: async () => ({ retry_after: 0.1 }) }; got.push(JSON.parse(o.body).content); return { status: 204, ok: true }; }, burst: 2, everyMs: 150 });
+  let answer429 = 0;
+  const n = createWebhookNotifier({ url: HOOK, fetch: async (u, o) => { if (answer429-- > 0) return { status: 429, ok: false, json: async () => ({ retry_after: 0.4 }) }; got.push(JSON.parse(o.body).content); return { status: 204, ok: true }; }, burst: 2, everyMs: 150 });
   for (let i = 0; i < 5; i++) n.send(`m${i}`);
-  await wait(40);
+  await pass(40);
   assert.deepEqual(got, ['m0', 'm1'], 'a burst of 2, then it waits');
   assert.equal(n.stats().queued, 3);
-  await wait(150);
+  await pass(150);
   assert.deepEqual(got, ['m0', 'm1', 'm2']);
-  answer429 = 1;   // m3 gets a 429 with retry_after 0.1 s, then goes through
-  await wait(150);
+  answer429 = 1;   // m3 gets a 429 with retry_after 0.4 s, then goes through
+  await pass(150);
   assert.deepEqual(got, ['m0', 'm1', 'm2']);
-  await wait(250);
+  await pass(300);
+  assert.deepEqual(got, ['m0', 'm1', 'm2'], 'the pause Discord asked for is longer than our own');
+  await pass(150);
   assert.deepEqual(got.slice(0, 4), ['m0', 'm1', 'm2', 'm3'], 'a 429 is retried, in order');
   n.close();
   for (let i = 0; i < 120; i++) n.send('x');
@@ -130,7 +131,7 @@ test('scheduler: announcements every N minutes; restart warnings then the restar
   s.tick(at(3, 59)); s.tick(at(3, 59));
   assert.deepEqual(said, ['The server restarts in 1 minute(s).']);
   s.tick(at(4, 0)); s.tick(at(4, 0));
-  await wait(10);
+  await wait(10);   // twice in the same minute: only one restart
   assert.equal(restarted, 1);
   assert.deepEqual(validateSchedule({ announcements: [{ text: '', everyMinutes: 0 }], restart: { times: ['25:00'] } }).length, 3);
   assert.deepEqual(validateSchedule({ announcements: [{ text: 'ok', everyMinutes: 5 }], restart: { times: ['23:59'], warnMinutes: [5] } }), []);

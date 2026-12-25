@@ -63,11 +63,18 @@ v1 clients keep working exactly as before. The wire protocol is in `spec/PROTOCO
 Node 22 or newer, no dependencies.
 
 ```sh
-npx cso-server init my-server          # or: --lan for a LAN server
+git clone https://github.com/TomerGamerTV/csg-online
+cd csg-online
+node bin/cso-server.mjs init my-server  # or: --lan for a LAN server
 cd my-server
-cso-server doctor                       # node, config, ports, icon/banner, mods, account server
-cso-server start                        # type "help" in the console
+node ../bin/cso-server.mjs doctor       # node, config, ports, icon/banner, mods, account server
+node ../bin/cso-server.mjs start        # type "help" in the console
 ```
+
+Where this page or the server says `cso-server`, run `node <this folder>/bin/cso-server.mjs`. The server isn't on npm:
+don't use `npx cso-server` or `npm install cso-server`, a package with that name isn't ours.
+
+A public server needs its id and secret before `doctor` passes: see [Public server](#public-server).
 
 On the first start the console prints `Admin panel first-run setup token: ...`. Open `http://127.0.0.1:40120`,
 enter the token and create the owner account (see [Web admin panel](#web-admin-panel)).
@@ -425,8 +432,8 @@ or `DISCORD_WEBHOOK_URL=...`. Posts the server going up and down, joins and leav
 warnings from any source (console, chat, panel, RCON, account server staff). `chat: true` also relays chat. Only
 `https://discord.com/api/webhooks/...` and `canary.discord.com` URLs are accepted. Every message is sent with
 `allowed_mentions: {parse: []}` and player text is escaped, so nobody can ping `@everyone` through your server.
-At most 5 messages at once, then one every 2.5 s; Discord's rate-limit answers are waited out. The URL is a secret:
-the panel only shows it masked.
+At most 5 messages at once, then one every 2.5 s; Discord's rate-limit answers are waited out. Chat lines that have to wait are sent together as
+one message, a line each. The URL is a secret: the panel only shows it masked.
 
 ## Announcements and scheduled restarts
 

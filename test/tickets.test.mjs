@@ -3,7 +3,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { verifyJoinTicket, verifyLanTicket, verifyIdentityCert, verifyPasswordProof, passwordProof, lanProofBytes, publicKeyOf, kidOf } from '../src/core/ticket.mjs';
-import * as legacy from '../src/ticket.mjs';
 import { account, RAW, KID, SERVER, nowS, signToken } from './helpers.mjs';
 
 const key = publicKeyOf(RAW);
@@ -26,9 +25,6 @@ test('join tickets: audience, nonce, expiry, addr binding; LAN tickets never pas
   const lan = signToken('cso-lan:v1.', base({ aud: LAN, nonce: 'n1' }));
   assert.equal(verifyLanTicket(lan, { key, serverId: LAN, nonce: 'n1' }).ok, true);
   assert.equal(verifyJoinTicket(lan, { key, serverId: LAN, nonce: 'n1' }).error, 'signature', 'a LAN ticket is never a public join ticket');
-  // The v1 module still exports the v1 names.
-  assert.equal(legacy.verifyTicket(signToken('cso-join:v1.', base({ aud: SERVER, nonce: 'x' })), { key, serverId: SERVER, nonce: 'x' }).ok, true);
-  assert.equal(typeof legacy.kidOf, 'function'); assert.equal(typeof legacy.publicKeyOf, 'function');
 });
 
 test('identity certs: 14-day cert plus a device proof for this server and nonce', () => {

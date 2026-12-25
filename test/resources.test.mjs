@@ -10,7 +10,7 @@ import { discoverResources } from '../src/resources/loader.mjs';
 import { createResourceManager } from '../src/resources/runtime.mjs';
 import { createServer } from '../src/core/server.mjs';
 import { createContentStore } from '../src/content/manifest.mjs';
-import { tmpDir, wait } from './helpers.mjs';
+import { tmpDir, wait, until } from './helpers.mjs';
 
 const write = (dir, files) => { for (const [rel, body] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), body); } };
 
@@ -218,8 +218,7 @@ test('runtime: a hung handler is cut off, the resource stopped and started again
     assert.throws(() => r.manager.exports.loop.spin(), /ran longer than 200 ms/);
     assert.equal(r.manager.stateOf('loop'), 'error');
     assert.match(r.manager.list().find((x) => x.name === 'loop').error, /hung/);
-    await wait(1300);
-    assert.equal(r.manager.stateOf('loop'), 'started', 'started again after a second');
+    await until(() => r.manager.stateOf('loop') === 'started');   // started again after a second
     assert.equal(r.manager.exports.loop.ok(), 'fine');
     const t0 = Date.now();
     assert.equal(r.manager.start('stuck'), false);
@@ -235,10 +234,9 @@ test('runtime: timers belong to the resource and stop with it', async () => {
   });
   try {
     r.manager.start('t');
-    await wait(80);
+    await until(() => r.server.globalState.get('ticks') >= 2);
     r.manager.stop('t');
     const at = r.server.globalState.get('ticks');
-    assert.ok(at >= 2, `ticked ${at}`);
     await wait(60);
     assert.equal(r.server.globalState.get('ticks'), at, 'no ticks after stop');
   } finally { await r.close(); }

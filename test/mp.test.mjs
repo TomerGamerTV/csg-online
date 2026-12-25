@@ -2,7 +2,7 @@
 // entered and left from `pos` updates, dimensions, variables, world time/weather, conf.json.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lanHost, joinGuest, wait, untilEv } from './helpers.mjs';
+import { lanHost, joinGuest, wait, untilEv, until } from './helpers.mjs';
 import { Vector3 } from '../src/compat/mp/api.mjs';
 
 const INDEX = `
@@ -100,10 +100,9 @@ test('mp.*: events, players, variables, vehicles, colshapes from pos, dimensions
     a.c.send({ t: 'pos', x: 1, y: 1, z: 1 });
     assert.match((await a.c.until('notice')).text, /Welcome to the garage/);
     a.c.send({ t: 'pos', x: 50, y: 50, z: 1 });
-    await wait(50);
     a.c.send({ t: 'pos', x: 1002, y: 998, z: 1 });
-    await wait(50);
     const zone = api(host).zone();
+    await until(() => logOf(host).includes(`enter:${zone + 1}`));
     assert.deepEqual(logOf(host).filter((l) => /^(enter|exit):/.test(l)), [`enter:${zone}`, `exit:${zone}`, `enter:${zone + 1}`]);
     assert.deepEqual(api(host).inRange(1000, 1000, 0, 10), ['Ann']);
     // Dimensions are routing buckets.
@@ -114,9 +113,8 @@ test('mp.*: events, players, variables, vehicles, colshapes from pos, dimensions
     // Commands and chat.
     a.c.send({ t: 'chat', text: '/tp 10 20' });
     a.c.send({ t: 'chat', text: 'hi all' });
-    await wait(60);
+    await until(() => logOf(host).includes('chat:hi all'));
     assert.ok(logOf(host).includes('tp:10 20:10:20'));
-    assert.ok(logOf(host).includes('chat:hi all'));
     // World time and weather in GlobalState.
     assert.deepEqual(api(host).world(), [21, 30, 'RAIN']);
     assert.deepEqual(host.server.globalState.get('time'), { hour: 21, minute: 30, second: 0 });
@@ -124,8 +122,7 @@ test('mp.*: events, players, variables, vehicles, colshapes from pos, dimensions
     api(host).callAll();
     assert.deepEqual((await untilEv(b.c, 'hello')).args, ['all']);
     api(host).kick(b.id);
-    await wait(100);
-    assert.ok(logOf(host).includes('quit:Bob:disconnect'));
+    await until(() => logOf(host).includes('quit:Bob:disconnect'));
     // Stopping the package removes its vehicle and colshapes.
     host.resources.stop('garage');
     assert.equal(host.server.world.all().length, 0);

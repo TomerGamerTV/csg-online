@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
@@ -11,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { loadConfig, adminSettings, validateConfig } from '../src/config.mjs';
 import { runCli, parseArgs, RESTART_EXIT_CODE } from '../src/cli.mjs';
 import { createLogger, createRotatingFile } from '../src/log.mjs';
-import { tmpDir, fakeFetch, joinGuest, wait, SERVER } from './helpers.mjs';
+import { tmpDir, fakeFetch, joinGuest, wait, SERVER, until } from './helpers.mjs';
 
 const BIN = fileURLToPath(new URL('../bin/cso-server.mjs', import.meta.url));
 const PW = 'correct horse battery';
@@ -26,7 +27,6 @@ function lanDir(extra = {}) {
   return dir;
 }
 const setJson = (dir, patch) => { const f = path.join(dir, 'server.json'); fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), ...patch })); };
-async function until(fn, ms = 3000) { const end = Date.now() + ms; for (;;) { const v = fn(); if (v) return v; if (Date.now() > end) throw new Error('timed out'); await wait(20); } }
 
 test('headless: server.properties < server.json < environment < --headless; log settings; panel off by default', () => {
   const dir = tmpDir();
@@ -284,4 +284,19 @@ test('headless process: closed stdin, SIGHUP reload, status as a health check, S
     c2.kill('SIGINT');
     assert.equal(await e2, 0);
   } finally { if (c2.exitCode === null) c2.kill('SIGKILL'); }
+});
+
+test('start with its HTTP port taken says so and exits, so systemd or Docker can start it again', async () => {
+  const other = net.createServer();
+  await new Promise((r) => other.listen(0, '127.0.0.1', r));
+  const { port } = other.address();
+  const child = spawn(process.execPath, [BIN, 'start', '--headless'], { cwd: lanDir({ httpPort: port }), stdio: ['ignore', 'pipe', 'pipe'] });
+  let text = '';
+  for (const s of [child.stdout, child.stderr]) s.on('data', (d) => { text += d; });
+  const exited = new Promise((r) => child.on('exit', r));
+  const late = setTimeout(() => child.kill('SIGKILL'), 20_000);   // killed: the code is null
+  try {
+    assert.equal(await exited, 1, text);
+    assert.match(text, new RegExp(`EADDRINUSE.*:${port}`));
+  } finally { clearTimeout(late); other.close(); }
 });

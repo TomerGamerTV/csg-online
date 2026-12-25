@@ -175,6 +175,7 @@ Statuses: `compatible` (JavaScript and/or Lua server code), `partial`, `needs-po
 - `sse.mjs`: console stream with a backlog ring buffer.
 - `rcon.mjs`: Source RCON server (auth, exec, 4 KiB chunks), lockout after 3 wrong passwords, 10 commands/s.
 - `webhooks.mjs`: Discord URL allowlist, queue (100 max), token bucket (5, then 1 per 2.5 s), 429 `retry_after`,
+  waiting chat lines joined into one message (up to 2,000 characters; other notices never),
   `allowed_mentions: {parse: []}` on every message, Markdown/mention escaping.
 - `schedule.mjs`: a per-minute tick for announcements and restart warnings; `onRestart` calls `host.shutdown`.
 
@@ -182,8 +183,14 @@ Statuses: `compatible` (JavaScript and/or Lua server code), `partial`, `needs-po
 
 - One TCP port. Before `hello`: only a per-address counter (default 4) and a global half-open cap (256), 4 KiB lines,
   10 s to finish the handshake. `{"t":"status"}` before `hello` gets one status line and the connection closes.
+- While the server starts, the port is open and answers `status`, but a `hello` waits (under the same 10 s) until the mods
+  are read and, with `startHost`, the resources run (`holdPlayers: true`, then `ready()`). Every player
+  gets the real `modsHash` and every resource sees every join. The icon and banner upload runs beside the start.
 - `hello` with `proto:2` marks a v2 connection; anything else is v1 and gets byte-for-byte the v1 shapes
   (`publicOf(p, proto)` builds each player view per recipient).
+- Sending: always through `send`/`sendLine`. The first line of an event loop turn corks the socket and a `setImmediate`
+  uncorks it, so a turn is one write per player, with `TCP_NODELAY` on. Once 64K characters wait, the socket is
+  uncorked at once. Close with `conn.end()` or `drop(conn)`: a bare `conn.destroy()` loses what is held.
 - Nonce: 32 random bytes, single use, 60 s.
 - Join paths: public `ticket` (`cso-join:v1.`, with `addr` bound to `publicAddrs` or the socket's own address, or
   only the port when no public address is configured); LAN `online` (`cso-lan:v1.`), `cert` (`cso-id:v1.` +
@@ -203,7 +210,9 @@ Statuses: `compatible` (JavaScript and/or Lua server code), `partial`, `needs-po
 - Gameplay handoff (`spec/PROTOCOL.md` §7.1, public servers, `gameplay.enabled`, default on): after the welcome of a
   v2, non-guest player the server calls `POST /cso/servers/admit {player, character}` (Bearer secret) and, on `200
   {scope}`, sends `{"t":"session","scope","economy":"sandbox","character","maxPlayers"}`. A refused admit is logged
-  and sends nothing. `left()` releases an admitted player (`POST /cso/servers/release {player[, reason:"ban"]}`);
+  and sends nothing. After a 429, a 5xx or no answer at all it is asked for again (`admitRetryMs`: about 1 s, doubling to
+  30 s, spread at random, never before a `Retry-After`) until the player is admitted, refused or gone.
+  `left()` releases an admitted player (`POST /cso/servers/release {player[, reason:"ban"]}`);
   `ban()` marks the release as a ban (or releases an offline player as one). `wipeSandbox()` calls `POST
   /cso/servers/wipe` (console `wipe-sandbox confirm`, panel `POST /api/gameplay/wipe`, owner). `setGameplay()` changes
   the settings live (panel, config reload). LAN mode never admits: a Node LAN server has no game ticket to own a
@@ -226,7 +235,14 @@ Statuses: `compatible` (JavaScript and/or Lua server code), `partial`, `needs-po
 
 `bans.json` (v1 shape), `mutes.json`, `warnings.json`, `whitelist.json`, `ops.json`, `players.json`, `audit.jsonl`.
 Atomic writes (temp + rename). Moderation files that can't be read stop the server (fail closed); a broken
-`players.json` is moved aside. `players.json` writes are batched (2 s) and flushed on close.
+`players.json` is moved aside. `players.json` (one player per line) is saved 2 s after a change, in the background: only
+the players who changed are turned into text again, the text of the others is kept in memory, and the file is written in
+256 KB parts to a temp file that then replaces it. So the file is always one whole save, never a mix of two. A save that
+fails is logged and tried again. `cso.data()` hands out live objects, so the players whose objects a resource has read are
+compared at every save too: an edit without `cso.setData()` is saved within about 2 s of the read, or, on an object kept
+for longer, with the next save by anyone. One write runs at a time; on a slow disk the next one follows directly, so a
+crash loses at most the changes of 2 s (or of one write, if that is longer) plus one write. On close it is written at once, ahead of a save still in progress. Edit it only while the
+server is stopped; a running server writes over it.
 
 ## Content (`mods/`)
 
@@ -235,11 +251,13 @@ backslash/control chars, NFC only, case-insensitive collisions, symlinks only in
 Manifest hash = SHA-256 over sorted `path\tsize\tsha256\n` lines (empty string with no files). Files under
 `optional/` are `required:false`. The HTTP server serves only paths in the manifest, re-validates them, supports
 single Range requests, `ETag` = SHA-256, `immutable` caching, and answers 503 for a file changed since the scan.
+A download that drops closes its file, and a read error drops the download.
 
 ## LAN
 
 - Host id: Ed25519 key in `data/lan-host.pem` (0600) → `lan:<first 16 hex of SHA-256(raw public key)>`.
 - Keys: `/cso/keys` cached in memory 1 h and on disk 30 days (`data/cso-keys-cache.json`) so `cert` joins work offline.
+  At most one download every 30 s, whatever key ids players send; who joins with an unknown one meanwhile waits for it.
 - Beacon: every 1.5 s to `239.255.77.77:7778` + every interface's broadcast address; answers `CSOLAN1?` probes
   directly, once per second per peer. `LanBrowser` keys entries by `sid`, uses the packet source address, 5 s TTL,
   and sends probes from a separate ephemeral socket.

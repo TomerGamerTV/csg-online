@@ -59,23 +59,29 @@ export function client(port, host = '127.0.0.1') {
   });
 }
 export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+// Waits for something that will happen, no longer than it takes. Use wait() only to show that nothing happens.
+export async function until(fn, ms = 5000) { const end = Date.now() + ms; for (;;) { const v = fn(); if (v) return v; if (Date.now() > end) throw new Error(`timed out waiting for ${fn}`); await wait(5); } }
 
 // ---- a whole LAN host (guests allowed) built from a server folder ----
 // files: {relative path: text}; cfg: extra server.json keys.
 export const freeTcpPort = () => new Promise((resolve) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 export async function lanHost(files = {}, cfg = {}, opts = {}) {
   const dir = tmpDir();
-  const httpPort = await freeTcpPort();   // httpPort 0 in a config means "no HTTP server"
   for (const [rel, body] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
     fs.writeFileSync(path.join(dir, rel), body);
   }
-  fs.writeFileSync(path.join(dir, 'server.json'), JSON.stringify({ name: 'Test', lanMode: true, lanAuth: ['guest'], host: '127.0.0.1', port: 0, httpPort, lanBroadcast: false, mdns: false, maxConnectionsPerIp: 50, admin: { enabled: false }, ...cfg }));
+  const start = async (tries) => {
+    const httpPort = await freeTcpPort();   // httpPort 0 in a config means "no HTTP server"
+    fs.writeFileSync(path.join(dir, 'server.json'), JSON.stringify({ name: 'Test', lanMode: true, lanAuth: ['guest'], host: '127.0.0.1', port: 0, httpPort, lanBroadcast: false, mdns: false, maxConnectionsPerIp: 50, admin: { enabled: false }, ...cfg }));
+    const { config } = loadConfig({ dir, env: {} });
+    // Another test may take the free port before we do.
+    try { return await startHost(config, { log: (l) => lines.push(l), fetch: fakeFetch(), env: {}, ...opts }); } catch (e) { if (e.code !== 'EADDRINUSE' || cfg.httpPort || !tries) throw e; return start(tries - 1); }
+  };
   const { loadConfig } = await import('../src/config.mjs');
   const { startHost } = await import('../src/app.mjs');
-  const { config } = loadConfig({ dir, env: {} });
   const lines = [];
-  const host = await startHost(config, { log: (l) => lines.push(l), fetch: fakeFetch(), env: {}, ...opts });
+  const host = await start(5);
   host.lines = lines;
   host.dir = dir;
   host.httpUrl = () => `http://127.0.0.1:${host.server.httpAddress().port}`;

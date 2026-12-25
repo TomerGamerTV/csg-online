@@ -294,7 +294,8 @@ Online is scope `null`.
    heartbeat that lists the player in `playerIds` (a list of ids next to the `players` count; a list in `players`
    itself is accepted too). On leave or kick it calls `POST /cso/servers/release {player}`, on a ban `POST
    /cso/servers/release {player, reason:"ban"}` -> `200 {ok, released}`. A ban release makes `play-scope` answer
-   `banned` until the next admit (an unban on that server).
+   `banned` until the next admit (an unban on that server). After a `429`, a `5xx` or no answer, a server may ask for
+   the same admission again (it only sets a new end time), later each time and never before a `Retry-After`.
 2. Only after a `200` admit, the server sends the client `{"t":"session","scope":"c:<serverId>","economy":"sandbox",
    "character":"copy|fresh","maxPlayers":N}`. Server config `gameplay.enabled` (default true) and
    `gameplay.character` (default `copy`). (The resource API's older `sendSession` also sends `t:"session"`, with

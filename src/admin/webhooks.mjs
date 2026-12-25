@@ -4,9 +4,12 @@
 // Only https://discord.com/api/webhooks/<id>/<token> and https://canary.discord.com/... are accepted, so the server
 // can't be pointed at anything else. Every message has allowed_mentions {parse: []}: a player named "@everyone"
 // pings nobody. Messages go out one at a time (at most 5 in a burst, then one every 2.5 s), the queue keeps the
-// newest 100, and a 429 answer is waited out.
+// newest 100, and a 429 answer is waited out. Chat lines that wait next to each other go out as one message, a line each;
+// every other notice is a message of its own.
 export const WEBHOOK_RE = /^https:\/\/(?:canary\.)?discord\.com\/api\/webhooks\/(\d{15,25})\/([A-Za-z0-9_-]{30,100})$/;
 export const DEFAULT_EVENTS = Object.freeze(['join', 'leave', 'kick', 'ban', 'unban', 'mute', 'warn', 'start', 'stop']);
+
+const MESSAGE_MAX = 2000;   // characters Discord takes in one message
 
 export function validateWebhookUrl(url) {
   if (url === '' || url == null) return { ok: true, url: '' };
@@ -27,7 +30,7 @@ export function createWebhookNotifier({ url = '', events = DEFAULT_EVENTS, chat 
   let target = validateWebhookUrl(url).ok ? String(url || '').trim() : '';
   let enabled = new Set(events);
   let relayChat = !!chat;
-  const queue = [];
+  const queue = [];   // {text, chat}
   let tokens = burst, last = now(), busy = false, pausedUntil = 0, dropped = 0, sent = 0, timer = null;
   const refill = () => { const t = now(); tokens = Math.min(burst, tokens + (t - last) / everyMs); last = t; };
   function schedule(ms) { if (timer) return; timer = setTimeout(() => { timer = null; pump(); }, Math.max(10, ms)); timer.unref?.(); }
@@ -38,24 +41,24 @@ export function createWebhookNotifier({ url = '', events = DEFAULT_EVENTS, chat 
     if (tokens < 1) return schedule((1 - tokens) * everyMs);
     tokens -= 1;
     busy = true;
-    const body = queue.shift();
+    const next = queue.shift();
+    while (next.chat && queue[0]?.chat && next.text.length + 1 + queue[0].text.length <= MESSAGE_MAX) next.text += `\n${queue.shift().text}`;
     try {
-      const r = await fetch(`${target}?wait=false`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const r = await fetch(`${target}?wait=false`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ content: next.text, allowed_mentions: { parse: [] } }) });
       if (r.status === 429) {
         let retry = 5;
         try { const j = await r.json(); retry = Number(j.retry_after) || 5; } catch { /* no body */ }
         pausedUntil = now() + retry * 1000;
-        queue.unshift(body);
+        queue.unshift(next);
       } else if (!r.ok) log(`discord webhook: ${r.status}`);
       else sent++;
     } catch (e) { log(`discord webhook: ${e.message}`); }
     busy = false;
     if (queue.length) schedule(0);
   }
-  function send(content) {
+  function send(content, chatLine = false) {
     if (!target) return false;
-    const text = String(content).slice(0, 2000);
-    queue.push({ content: text, allowed_mentions: { parse: [] } });
+    queue.push({ text: String(content).slice(0, MESSAGE_MAX), chat: chatLine });
     if (queue.length > 100) { queue.shift(); dropped++; }
     pump();
     return true;
@@ -73,9 +76,9 @@ export function createWebhookNotifier({ url = '', events = DEFAULT_EVENTS, chat 
     stop: () => `Server ${escapeDiscord(serverName())} is shutting down`,
   };
   return {
-    send,
+    send: (content) => send(content),
     event(kind, payload) { if (!enabled.has(kind) || !notify[kind]) return false; return send(notify[kind](payload || {})); },
-    chat(p, text) { if (!relayChat) return false; return send(`${who(p)}: ${escapeDiscord(text)}`); },
+    chat(p, text) { if (!relayChat) return false; return send(`${who(p)}: ${escapeDiscord(text)}`.replace(/[\r\n\u0085\u2028\u2029]+/g, ' '), true); },   // one line, so nobody can fake another player's
     // Wires the notifier to a server: joins, leaves, chat, and moderation actions from the audit log.
     attach(server, auditEvents) {
       const j = (p) => this.event('join', p), l = (p) => this.event('leave', p), c = (p, t) => this.chat(p, t);

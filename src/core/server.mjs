@@ -45,6 +45,13 @@ const clean = (s, n) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').t
 const cleanMotd = (s) => String(s ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ').trim().slice(0, 300);
 const EV_NAME = /^[\w:.\-/]{1,64}$/;
 const finite = (v) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < 1e7;
+// How long until an admission is asked for again: about 1 s, 2 s, 4 s ... 30 s, each half to one and a half times that, so
+// that players and servers don't all come back together. Never before a Retry-After (seconds or a date; at most 10 min).
+export function admitRetryMs(tries, retryAfter = null, random = Math.random) {
+  const step = Math.min(30_000, 1000 * 2 ** Math.min(tries, 5));
+  const secs = retryAfter ? (/^\d+$/.test(retryAfter) ? Number(retryAfter) : (Date.parse(retryAfter) - Date.now()) / 1000) : 0;
+  return Math.max(0, Math.min(600, secs || 0)) * 1000 + step * (0.5 + random());
+}
 const listOf = (v, sep = ',') => (Array.isArray(v) ? v : String(v ?? '').split(sep)).map((x) => String(x).trim()).filter(Boolean);
 
 // A token bucket: take() is false when empty.
@@ -57,7 +64,7 @@ export function createServer(opts = {}) {
   let { maxPlayers = 32 } = opts;
   const {
     accountUrl = DEFAULT_ACCOUNT_URL, secret = null, lanMode = false, password = null,
-    perIp = 4, halfOpenCap = 256, helloTimeoutMs = 10_000, idleMs = 120_000, heartbeatMs = 30_000, heartbeatMeta = true,
+    perIp = 4, halfOpenCap = 256, helloTimeoutMs = 10_000, idleMs = 120_000, heartbeatMs = 30_000, heartbeatMeta = true, holdPlayers = false, scanNoticeMs = 10_000,
     version = '0.3.0', name = '', motd = '', description = '', rules = [], tags = [], language = '', ops = [], trustStaff = true,
     dataDir = null, banFile = null, whitelist, flavor = 'cso', publicAddrs = [], chatBurst = 5, chatPerSec = 0.5,
     evBurst = 20, evPerSec = 20, evMaxBytes = 8192, posPerSec = 20, maxLine = 16_384, preAuthMaxLine = 4096,
@@ -100,6 +107,10 @@ export function createServer(opts = {}) {
   const perAddress = new Map();     // ip -> open connections
   const banned = new Map();         // sub -> until (unix s, Infinity = no end), from heartbeat revocations
   let halfOpen = 0, nextGuest = -1;
+  // Until the mods are known (and, with startHost, the resources run) the port is open and answers `status`, but a `hello`
+  // waits: a player let in earlier would be told there are no mods, and no resource would see them join.
+  let isReady = false, setReady;
+  const whenReady = new Promise((r) => { setReady = () => { isReady = true; r(); }; });
   // Which client builds may join, as the account server says in every heartbeat answer: per platform {min, block}.
   let clientRules = {};
   function versionProblem(c) {
@@ -128,8 +139,24 @@ export function createServer(opts = {}) {
 
   // ---- sending ----
   const lineOf = (obj) => `${JSON.stringify(obj)}\n`;
-  const sendLine = (conn, line) => { if (!conn.destroyed && conn.writable) conn.write(line); };
-  const send = (conn, obj) => { if (!conn.destroyed && conn.writable) conn.write(lineOf(obj)); };
+  // What one player is sent in one turn of the event loop leaves in one write, right after that turn. The sockets have
+  // TCP_NODELAY on, so nothing waits for the player's next ACK. write() is false once 64K characters wait: those
+  // go out at once, so a long turn or a player who stopped reading holds back no more than before.
+  const held = new Set();   // corked connections
+  let flushSoon = false;
+  const flush = (conn) => { if (held.delete(conn)) conn.uncork(); };
+  const flushHeld = () => { flushSoon = false; for (const conn of held) flush(conn); };
+  const sendLine = (conn, line) => {
+    if (conn.destroyed || !conn.writable) return;
+    if (!held.has(conn)) {
+      held.add(conn); conn.cork();
+      if (!flushSoon) { flushSoon = true; setImmediate(flushHeld); }
+    }
+    if (!conn.write(line)) flush(conn);
+  };
+  const send = (conn, obj) => { if (!conn.destroyed && conn.writable) sendLine(conn, lineOf(obj)); };
+  // destroy() throws away what is held (end() sends it).
+  const drop = (conn) => { flush(conn); conn.destroy(); };
   const publicOf = (p, proto = 1) => (proto >= 2
     ? { id: p.claims.sub, name: p.claims.name, staff: p.claims.staff || null, supporter: p.claims.supporter || null, guest: !!p.claims.guest, status: p.status || '' }
     : { id: p.claims.sub, name: p.claims.name, staff: p.claims.staff || null, status: p.status || '' });
@@ -206,7 +233,7 @@ export function createServer(opts = {}) {
     const r = await fetch(`${base}${pathname}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${secret}` }, body: JSON.stringify(body) });
     let j = {};
     try { j = await r.json(); } catch { /* not JSON */ }
-    return { ...j, ok: r.ok, status: r.status };
+    return { ...j, ok: r.ok, status: r.status, retryAfter: r.headers?.get?.('retry-after') };
   }
   async function release(sub, reason) {
     try {
@@ -216,17 +243,28 @@ export function createServer(opts = {}) {
     } catch (e) { log(`gameplay release ${sub}: ${e.message}`); return null; }
   }
   // After the welcome: admit, then tell the app where to play. A player who left meanwhile is released again.
-  async function admitGameplay(p) {
-    const sub = p.claims.sub;
+  // The account server takes 60 of these at once and then 10 a second per server, so when many join together, or while
+  // it can't be reached, some get no answer that counts: those are asked for again until the player is in or gone.
+  async function admitGameplay(p, tries = 0) {
+    const sub = p.claims.sub, who = `gameplay admit ${p.claims.name} (${sub})`;
+    const here = () => players.get(sub) === p && !p.conn.writableEnded;   // a kicked player is still listed until the socket closes
+    let r;
+    try { r = await accountPost('/cso/servers/admit', { player: sub, character: gameplay.character }); }
+    catch (e) { r = { ok: false, status: 0, error: e.message }; }
+    if (!r.ok || !r.scope) {
+      const again = !r.ok && (r.status === 0 || r.status === 429 || r.status >= 500) && here() && gameplayOn();
+      if (!tries || !again) log(`${who}: ${r.status || 'no answer'} ${r.error || ''}${again ? ' (trying again)' : ''}`);
+      if (again) setTimeout(() => { if (here() && gameplayOn()) admitGameplay(p, tries + 1); }, admitRetryMs(tries, r.retryAfter)).unref?.();
+      return null;
+    }
+    if (players.get(sub) !== p) { if (!players.has(sub)) release(sub, p.releaseReason); return null; }
+    p.scope = r.scope;
+    if (tries) log(`${who}: admitted at try ${tries + 1}`);
     try {
-      const r = await accountPost('/cso/servers/admit', { player: sub, character: gameplay.character });
-      if (!r.ok || !r.scope) { log(`gameplay admit ${p.claims.name} (${sub}): ${r.status} ${r.error || ''}`); return null; }
-      if (players.get(sub) !== p) { if (!players.has(sub)) release(sub); return null; }
-      p.scope = r.scope;
       send(p.conn, { t: 'session', scope: r.scope, economy: 'sandbox', character: gameplay.character, maxPlayers });
       events.emit('gameplayAdmit', apiOf(sub), r.scope);
-      return r;
-    } catch (e) { log(`gameplay admit ${sub}: ${e.message}`); return null; }
+    } catch (e) { log(`${who}: ${e.message}`); }
+    return r;
   }
   // The owner's wipe: every sandbox profile of this server (saves, stats, money) on the account server.
   async function wipeSandbox(by = 'console') {
@@ -399,7 +437,7 @@ export function createServer(opts = {}) {
     };
   }
 
-  const tcp = net.createServer({ allowHalfOpen: false }, (conn) => {
+  const tcp = net.createServer({ allowHalfOpen: false, noDelay: true }, (conn) => {
     const ip = String(conn.remoteAddress || '').replace(/^::ffff:/, '');
     // No state for a stranger beyond a counter: per-address and global caps before anything is read.
     if ((perAddress.get(ip) || 0) >= perIp || halfOpen >= halfOpenCap) { conn.destroy(); return; }
@@ -412,17 +450,17 @@ export function createServer(opts = {}) {
     conn.on('data', (chunk) => {
       buf += chunk;
       const limit = state === 'in' ? maxLine : preAuthMaxLine;
-      if (buf.length > limit * 4) { conn.destroy(); return; }
+      if (buf.length > limit * 4) { drop(conn); return; }
       if (state === 'in') timer.refresh();
       let i;
       while ((i = buf.indexOf('\n')) >= 0) {
         const line = buf.slice(0, i).replace(/\r$/, ''); buf = buf.slice(i + 1);
-        if (line.length > (state === 'in' ? maxLine : preAuthMaxLine)) { conn.destroy(); return; }
+        if (line.length > (state === 'in' ? maxLine : preAuthMaxLine)) { drop(conn); return; }
         if (!line) continue;
         let m;
         try { m = JSON.parse(line); } catch { fail('bad-json'); return; }
         if (!m || typeof m !== 'object' || Array.isArray(m)) { fail('bad-json'); return; }
-        handle(m).catch((e) => { log(`conn ${ip}: ${e.message}`); conn.destroy(); });
+        handle(m).catch((e) => { log(`conn ${ip}: ${e.message}`); drop(conn); });
       }
     });
     conn.on('error', () => {});
@@ -456,6 +494,12 @@ export function createServer(opts = {}) {
     async function handle(m) {
       if (state === 'new' && m.t === 'status') { send(conn, buildStatusJson(statusInfo())); conn.end(); state = 'done'; return; }
       if (state === 'new' && m.t === 'hello') {
+        if (!isReady) {
+          state = 'waiting';   // still under the handshake timeout, so nobody is held for long
+          await whenReady;
+          if (conn.destroyed) return;
+          timer.refresh();
+        }
         proto = m.proto >= 2 ? PROTO : 1;
         nonce = crypto.randomBytes(32).toString('base64url'); nonceExp = now() + HELLO_SECS; state = 'hello';
         const hello = { t: 'hello', serverId, nonce, exp: nonceExp, name: info.name };
@@ -605,7 +649,7 @@ export function createServer(opts = {}) {
     const api = apiOf(sub);
     cleanupWorld(sub);   // while the player is still listed, so colshape exits name them
     players.delete(sub);
-    if (p.scope) release(sub, p.releaseReason);
+    if (p.scope || p.releaseReason) release(sub, p.releaseReason);   // a ban counts even while the admission is still being asked for
     moderation.addPlaytime(sub, (Date.now() - p.joinedAt) / 1000);
     broadcast((pr) => ({ t: 'left', player: publicOf(p, pr) }));
     events.emit('playerLeave', api);
@@ -672,18 +716,29 @@ export function createServer(opts = {}) {
       return { ...gameplay, active: gameplayOn() };
     },
     wipeSandbox,
+    ready: () => setReady(),   // holdPlayers: players keep waiting after the mods are read, until this is called
     httpAddress: () => httpAddr, udpAddress: () => udpAddr,
     async listen(port, host) {
       const addr = await new Promise((resolve, reject) => { tcp.once('error', reject); tcp.listen(port, host, () => { tcp.off('error', reject); resolve(tcp.address()); }); });
-      if (content) { try { await content.scan(); } catch (e) { log(`mods: ${e.message}`); } }
+      if (content) {
+        const t0 = Date.now();
+        const slow = setInterval(() => log(`mods: still reading the files after ${Math.round((Date.now() - t0) / 1000)} s; players can join when that is done`), scanNoticeMs);
+        try { await content.scan(); } catch (e) { log(`mods: ${e.message}`); } finally { clearInterval(slow); }
+      }
+      if (!holdPlayers) setReady();
       if (udp) { try { udpAddr = await udp.listen(addr.port, host); } catch (e) { log(`udp status on ${addr.port}: ${e.message}`); } }
-      if (http) httpAddr = await http.listen(httpPort, httpHost ?? host);
+      if (http) {
+        // Without its HTTP port the server doesn't start: let go of the game port too, or the process would stay up half started.
+        try { httpAddr = await http.listen(httpPort, httpHost ?? host); } catch (e) { await Promise.all([new Promise((r) => tcp.close(() => r())), udpAddr && udp.close()]); throw e; }
+      }
       if (heartbeatMs && !lanMode) { heartbeat(); hbTimer = setInterval(heartbeat, heartbeatMs); hbTimer.unref?.(); }
       return addr;
     },
     async close() {
       clearInterval(hbTimer);
-      for (const p of players.values()) p.conn.destroy();
+      for (const p of players.values()) drop(p.conn);
+      // Before the save: their connections report the end only after it. A failing leave handler must not stop the save.
+      for (const p of [...players.values()]) try { left(p); } catch (e) { log(`leave ${p.claims.sub}: ${e.message}`); }
       entitySync.stop();
       moderation.flush();
       await Promise.all([new Promise((r) => tcp.close(() => r())), udp?.close(), http?.close()]);

@@ -6,6 +6,7 @@
 // Other routes plug in through the router (registerHttpRoute on the server): exact paths, or prefixes ending "/*".
 import http from 'node:http';
 import fs from 'node:fs';
+import { pipeline } from 'node:stream';
 import { validateModPath } from './manifest.mjs';
 
 export function createRouter() {
@@ -58,7 +59,7 @@ function serveFile(req, res, f) {
   const len = f.size ? end - start + 1 : 0;
   res.writeHead(range ? 206 : 200, { ...base, 'content-length': len, ...(range ? { 'content-range': `bytes ${start}-${end}/${f.size}` } : {}) });
   if (req.method === 'HEAD' || !len) return res.end();
-  fs.createReadStream(f.abs, { start, end }).on('error', () => res.destroy()).pipe(res);
+  pipeline(fs.createReadStream(f.abs, { start, end }), res, () => {});   // unlike pipe(), closes the file when the player drops the download
 }
 
 // content: a content store (or null). health(): extra fields for /health. router: shared with plugins.

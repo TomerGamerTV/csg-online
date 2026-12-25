@@ -6,11 +6,11 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createServer } from '../src/core/server.mjs';
+import { createServer, admitRetryMs } from '../src/core/server.mjs';
 import { loadConfig, validateConfig, serverOptions } from '../src/config.mjs';
 import { runConsole } from '../src/console.mjs';
 import { startHost } from '../src/app.mjs';
-import { fakeFetch, client, joinTicket, signToken, SERVER, KID, nowS, tmpDir, wait, freeTcpPort } from './helpers.mjs';
+import { fakeFetch, client, joinTicket, signToken, SERVER, KID, nowS, tmpDir, wait, freeTcpPort, until } from './helpers.mjs';
 
 const SECRET = 'g'.repeat(43);
 // The account server's play-scope endpoints, answering like the account server does.
@@ -28,7 +28,6 @@ async function join(port, claims = {}, { proto = 2 } = {}) {
   return { c, hello, reply: await c.next() };
 }
 const callsTo = (f, suffix) => f.calls.filter((x) => x.url.endsWith(suffix)).map((x) => ({ auth: x.opts.headers.authorization, body: JSON.parse(x.opts.body) }));
-async function until(fn, ms = 1000) { const end = Date.now() + ms; while (!fn()) { if (Date.now() > end) throw new Error('timed out'); await wait(5); } }
 
 test('public server: admit after the welcome, then the session message; leave, kick and ban release', async () => {
   const fetch = accountFetch();
@@ -199,4 +198,58 @@ test('admin panel: the gameplay settings are shown and saved; only the owner can
     assert.equal((await call('POST', '/api/gameplay/wipe', { confirm: true })).status, 403);
     assert.equal(callsTo(fetch, '/cso/servers/wipe').length, 1);
   } finally { await host.close(); }
+});
+
+test('an admission without an answer that counts is asked for again; a refusal is not; a kicked or gone player is not', async () => {
+  const seen = {}, bad = (status, error) => ({ ok: false, status, json: async () => ({ error }) });
+  const fetch = fakeFetch({
+    '/cso/servers/release': () => ({ ok: true, status: 200, json: async () => ({ ok: true }) }),
+    '/cso/servers/admit': (url, o) => {
+      const { player } = JSON.parse(o.body), n = seen[player] = (seen[player] || 0) + 1;
+      if (player === 62) return bad(403, 'delisted');
+      if (player === 63) return bad(404, 'no-such-player');
+      if (player >= 64) return bad(503);
+      if (n === 1) return bad(429, 'slow-down');
+      if (n === 2) throw new Error('fetch failed');
+      return { ok: true, status: 200, json: async () => ({ scope: `c:${SERVER}` }) };
+    },
+  });
+  const lines = [], srv = pub({ fetch, log: (l) => lines.push(l) });
+  // A resource whose handler throws must not count as a failed admission.
+  srv.events.on('gameplayAdmit', () => { throw new Error('a broken resource'); });
+  const { port } = await srv.listen(0, '127.0.0.1');
+  try {
+    const all = await Promise.all([61, 62, 63, 64, 65, 66].map((sub) => join(port, { sub, name: `P${sub}` })));
+    const [a, , , gone, kicked, rejoined] = all;
+    await until(() => seen[64] && seen[65] && seen[66]);
+    gone.c.end();
+    kicked.c.sock.pause(); srv.kick(65, 'bye');   // its connection may stay open for a while
+    rejoined.c.end();
+    const banned = await join(port, { sub: 67, name: 'P67' });
+    await until(() => seen[67]);
+    srv.ban(67, { reason: 'griefing' });
+    await until(() => callsTo(fetch, '/cso/servers/release').some((x) => x.body.player === 67 && x.body.reason === 'ban'));
+    const back = await join(port, { sub: 66, name: 'P66' });
+    assert.equal(back.reply.t, 'welcome');
+    assert.equal((await a.c.until('session')).scope, `c:${SERVER}`);
+    assert.equal(seen[61], 3);
+    assert.ok(lines.some((l) => /P61 \(61\): admitted at try 3/.test(l)));
+    await wait(1600);
+    assert.deepEqual((await a.c.drain(1)).filter((m) => m.t === 'session'), [], 'one session message');
+    assert.deepEqual([61, 62, 63, 64, 65, 67].map((sub) => seen[sub]), [3, 1, 1, 1, 1, 1]);
+    for (const x of [...all, back, banned]) x.c.end();
+  } finally { await srv.close(); }
+  const before = JSON.stringify(seen);
+  await wait(1600);
+  assert.equal(JSON.stringify(seen), before, 'a closed server asks for nobody');
+});
+
+test('an admission retry waits longer each time, is spread at random, and honours Retry-After', () => {
+  assert.deepEqual([0, 1, 4, 5, 2000].map((n) => admitRetryMs(n, null, () => 0.5)), [1000, 2000, 16_000, 30_000, 30_000]);
+  assert.deepEqual([admitRetryMs(0, null, () => 0), admitRetryMs(0, null, () => 1)], [500, 1500]);
+  assert.equal(admitRetryMs(0, '7', () => 0), 7500);
+  const date = admitRetryMs(0, new Date(Date.now() + 20_000).toUTCString(), () => 0);
+  assert.ok(date > 18_000 && date <= 20_500, String(date));
+  assert.equal(admitRetryMs(0, '86400', () => 0), 600_500, 'at most 10 minutes');
+  for (const junk of ['soon', '-5', new Date(0).toUTCString()]) assert.equal(admitRetryMs(0, junk, () => 0), 500);
 });
