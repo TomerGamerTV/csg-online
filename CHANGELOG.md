@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Security**: any player on the server could ban others by typing `/constructor <name>` in the chat. Words that aren't
+  commands now only show the list of commands. Update as soon as you can, and check your ban list for bans nobody made.
 - Less work per change on busy servers: messages to many players are encoded once, and the check of what a player can see
   no longer builds text keys. With 200 players and 2,000 entities a cell change takes 0.03 ms instead of 0.75 ms; a 4 KB
   event to 100 players 0.1 ms instead of 0.75 ms. Messages and their order are the same.

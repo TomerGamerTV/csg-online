@@ -282,3 +282,22 @@ test('moderation commands: mute, warn, op roles, kick; staff trust off', async (
     srv.moderation.flush();
   } finally { await srv.close(); }
 });
+
+test('names every JavaScript object has are no commands and no roles', async () => {
+  const dataDir = tmpDir();
+  const srv = pub({ dataDir, ops: [1] });
+  const { port } = await srv.listen(0, '127.0.0.1');
+  const owner = await join(port, { sub: 1, name: 'Own' }), bo = await join(port, { sub: 2, name: 'Bo' });
+  try {
+    await owner.c.drain();
+    await bo.c.drain();
+    for (const cmd of ['constructor', '__proto__']) {   // these once passed as commands, and banned
+      bo.c.send({ t: 'chat', text: `/${cmd} Own` });
+      assert.match((await bo.c.next()).text, /^Commands: /, cmd);
+    }
+    assert.deepEqual(srv.moderation.bans(), []);
+    assert.equal(srv.moderation.setOp(2, 'constructor'), false);
+    owner.c.send({ t: 'chat', text: '/op Bo constructor' });
+    assert.equal((await owner.c.next()).text, 'Bo is now mod.');
+  } finally { owner.c.end(); bo.c.end(); await srv.close(); }
+});

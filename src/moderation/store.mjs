@@ -101,7 +101,7 @@ export function createModerationStore({ dir = null, banFile = null, now = () => 
     isWhitelisted: (sub, name = '') => !whitelist.enabled || whitelist.ids.has(subOf(sub)) || whitelist.names.has(String(name).toLowerCase()),
     // ---- operators ----
     setOp(sub, role = 'mod', { name = '', by = 'console' } = {}) {
-      sub = subOf(sub); if (sub == null || !ROLES[role]) return false;
+      sub = subOf(sub); if (sub == null || !Object.hasOwn(ROLES, String(role))) return false;
       ops.set(sub, { role, name: clean(name, 40), by: clean(by, 80), at: now() }); saveOps(); return true;
     },
     deop(sub) { const had = ops.delete(subOf(sub)); if (had) saveOps(); return had; },

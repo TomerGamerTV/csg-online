@@ -302,7 +302,7 @@ export function createServer(opts = {}) {
   }
   const commands = new Map();   // name -> {fn, role, help}
   function onCommand(cmdName, fn, { role = null, help = '' } = {}) {
-    if (role && !ROLES[role]) throw new Error(`role must be one of ${Object.keys(ROLES).join(', ')}`);
+    if (role && !Object.hasOwn(ROLES, role)) throw new Error(`role must be one of ${Object.keys(ROLES).join(', ')}`);
     commands.set(String(cmdName).toLowerCase(), { fn, role, help });
     return () => commands.delete(String(cmdName).toLowerCase());
   }
@@ -336,7 +336,7 @@ export function createServer(opts = {}) {
     if (cmd === 'who') return reply(list().map((p) => `${p.name}${p.status ? ` (${p.status})` : ''}`).join(', ') || 'nobody');
     if (cmd === 'rules') return reply(info.rules.length ? info.rules.map((r, i) => `${i + 1}. ${r}`).join('\n') : 'No rules set.');
     if (cmd === 'status') return reply(`${players.size}/${maxPlayers} players, bucket ${buckets.get(me.sub)}, up ${Math.floor((Date.now() - startedAt) / 60000)} min.`);
-    const b = BUILTIN[cmd];
+    const b = Object.hasOwn(BUILTIN, cmd) ? BUILTIN[cmd] : null;   // /constructor and the like are no commands
     if (!b) return reply(helpFor(me));
     if (!hasRole(me, b.role)) return reply(`Only this server's ${roleWord[b.role]} can do that.`);
     events.emit('command', apiOf(me.sub), cmd, args);
@@ -364,7 +364,7 @@ export function createServer(opts = {}) {
     if (cmd === 'unmute') return reply(unmute(sub, by) ? `Unmuted ${who}.` : `${who} wasn't muted here.`);
     if (cmd === 'deop') { const had = moderation.deop(sub); if (had) audit.record({ action: 'deop', by, target: sub }); return reply(had ? `${who} is no longer an operator.` : `${who} wasn't an operator.`); }
     if (cmd === 'op') {
-      const role = ROLES[rest[0]] ? rest[0] : 'mod';
+      const role = Object.hasOwn(ROLES, rest[0] || '') ? rest[0] : 'mod';
       moderation.setOp(sub, role, { name: players.get(sub)?.claims.name || '', by });
       audit.record({ action: 'op', by, target: sub, role });
       sendTo(sub, { t: 'notice', text: `You are now a ${role} on this server.` });

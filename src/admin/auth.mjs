@@ -75,7 +75,7 @@ export function createAdminAuth({ dataDir = null, log = () => {}, now = () => Da
   function checkNew(username, password, role) {
     if (!USERNAME_RE.test(String(username || ''))) return 'Usernames are 3-32 letters, digits, _ . -';
     if (String(password || '').length < MIN_PASSWORD) return `Passwords need at least ${MIN_PASSWORD} characters`;
-    if (!ADMIN_ROLES[role]) return 'Role must be mod, admin or owner';
+    if (!Object.hasOwn(ADMIN_ROLES, String(role))) return 'Role must be mod, admin or owner';
     return null;
   }
 
