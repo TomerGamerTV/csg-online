@@ -55,14 +55,14 @@ test('status: the TCP {"t":"status"} probe, the UDP ping, and the v2 heartbeat m
     await join(port, { sub: 1, name: 'Ann' }, { extra: (h) => ({ pw: passwordProof('pw', SERVER, h.nonce) }) });
     const c = await client(port);
     c.send({ t: 'status' });
-    assert.deepEqual(await c.next(), { t: 'status', proto: 2, serverId: SERVER, name: 'Paleto', motd: '&6Gold', players: 1, maxPlayers: 8, flavor: 'cso+cfx-api', locked: 1, modsCount: 0, modsHash: '', version: '0.3.0' });
+    assert.deepEqual(await c.next(), { t: 'status', proto: 2, serverId: SERVER, name: 'Paleto', motd: '&6Gold', players: 1, maxPlayers: 8, flavor: 'cso+cfx-api', locked: 1, modsCount: 0, modsHash: '', version: '0.4.0' });
     assert.equal(await c.next(), null, 'closed after the one line');
     const u = await pingStatus('127.0.0.1', port);
     assert.ok(u && u.rtt >= 0);
     assert.equal(u.players, 1); assert.equal(u.maxPlayers, 8); assert.equal(u.password, true); assert.equal(u.flavor, 'cso+cfx-api'); assert.equal(u.name, 'Paleto');
     await srv.heartbeat();
     const body = JSON.parse(fetch.calls.find((x) => x.url.endsWith('/heartbeat')).opts.body);
-    assert.deepEqual(body, { players: 1, playerIds: [1], maxPlayers: 8, version: '0.3.0', proto: 2, motd: '&6Gold', description: '', flavor: 'cso+cfx-api', tags: ['race'], language: '', modsCount: 0, modsBytes: 0, locked: 1 });
+    assert.deepEqual(body, { players: 1, playerIds: [1], maxPlayers: 8, version: '0.4.0', proto: 2, motd: '&6Gold', description: '', flavor: 'cso+cfx-api', tags: ['race'], language: '', modsCount: 0, modsBytes: 0, locked: 1 });
   } finally { await srv.close(); }
 });
 

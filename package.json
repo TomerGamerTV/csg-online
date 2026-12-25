@@ -1,6 +1,6 @@
 {
   "name": "cso-community-server",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Community server for Car Stealing Online: signed join tickets, LAN hosting, mods, world sync, moderation, and the server browser listing.",
   "type": "module",
   "license": "MIT",
@@ -27,7 +27,7 @@
   },
   "bin": {
     "cso-server": "bin/cso-server.mjs",
-    "cso-community-server": "bin/start.mjs"
+    "cso-community-server": "bin/cso-server.mjs"
   },
   "scripts": {
     "start": "node bin/cso-server.mjs start",

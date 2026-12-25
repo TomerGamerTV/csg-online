@@ -63,16 +63,18 @@ v1 clients keep working exactly as before. The wire protocol is in `spec/PROTOCO
 Node 22 or newer, no dependencies.
 
 ```sh
-git clone https://github.com/TomerGamerTV/csg-online
-cd csg-online
-node bin/cso-server.mjs init my-server  # or: --lan for a LAN server
+npx cso-community-server init my-server  # or: --lan for a LAN server
 cd my-server
-node ../bin/cso-server.mjs doctor       # node, config, ports, icon/banner, mods, account server
-node ../bin/cso-server.mjs start        # type "help" in the console
+npx cso-community-server doctor          # node, config, ports, icon/banner, mods, account server
+npx cso-community-server start           # type "help" in the console
 ```
 
-Where this page or the server says `cso-server`, run `node <this folder>/bin/cso-server.mjs`. The server isn't on npm:
-don't use `npx cso-server` or `npm install cso-server`, a package with that name isn't ours.
+Where this page or the server says `cso-server`, run `npx cso-community-server`, or install the `cso-server` command
+once with `npm install -g cso-community-server`. To update: `npx cso-community-server@latest start`, or
+`npm install -g cso-community-server@latest`.
+
+From a copy of this repository, run `node <this folder>/bin/cso-server.mjs` instead. The Docker and systemd files in
+`deploy/` are only in the repository, not in the npm package.
 
 A public server needs its id and secret before `doctor` passes: see [Public server](#public-server).
 

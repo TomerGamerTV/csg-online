@@ -65,7 +65,7 @@ export function createServer(opts = {}) {
   const {
     accountUrl = DEFAULT_ACCOUNT_URL, secret = null, lanMode = false, password = null,
     perIp = 4, halfOpenCap = 256, helloTimeoutMs = 10_000, idleMs = 120_000, heartbeatMs = 30_000, heartbeatMeta = true, holdPlayers = false, scanNoticeMs = 10_000,
-    version = '0.3.0', name = '', motd = '', description = '', rules = [], tags = [], language = '', ops = [], trustStaff = true,
+    version = '0.4.0', name = '', motd = '', description = '', rules = [], tags = [], language = '', ops = [], trustStaff = true,
     dataDir = null, banFile = null, whitelist, flavor = 'cso', publicAddrs = [], chatBurst = 5, chatPerSec = 0.5,
     evBurst = 20, evPerSec = 20, evMaxBytes = 8192, posPerSec = 20, maxLine = 16_384, preAuthMaxLine = 4096,
     httpPort = null, httpHost = null, udpStatus = false, content = null, keysCacheFile = dataDir ? path.join(dataDir, 'cso-keys-cache.json') : null,

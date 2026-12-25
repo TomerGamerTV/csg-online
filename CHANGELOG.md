@@ -1,11 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 — 2026-12-25
 
+- **On npm** as [`cso-community-server`](https://www.npmjs.com/package/cso-community-server):
+  `npx cso-community-server init my-server` starts a server folder without a copy of this repository. Installed with
+  `npm install -g`, the command is `cso-server`.
 - **Security**: any player on the server could ban others by typing `/constructor <name>` in the chat. Words that aren't
   commands now only show the list of commands. Update as soon as you can, and check your ban list for bans nobody made.
-- Fixed: the README started with `npx cso-server`, but the server isn't on npm. It now starts from a copy of this
-  repository. Don't run that command: a package with that name isn't ours.
 - Saving `players.json` no longer freezes the server for a moment when it knows thousands of players: with 10,000 known
   players and 2 KB of data each, the longest pause per save is 4 ms instead of 124 ms. The file has one player per line
   now, about half the size with data; older versions read it too. A save that fails (a full disk) is logged and
